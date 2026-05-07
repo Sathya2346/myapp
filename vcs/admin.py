@@ -8,6 +8,12 @@ from django.contrib import messages as admin_messages
 from django.shortcuts import redirect
 from django.urls import path
 from .models import *
+import csv
+import openpyxl
+from django.http import HttpResponse
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter, landscape
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
 
 
 class CustomUserAdmin(UserAdmin):
@@ -116,6 +122,89 @@ class JobApplicationAdmin(admin.ModelAdmin):
     search_fields = ('candidate__full_name', 'job__title')
     list_editable = ('status',)
     readonly_fields = ('applied_at', 'updated_at')
+    actions = ['export_as_csv', 'export_as_excel', 'export_as_pdf']
+
+    @admin.action(description="Export Selected as CSV")
+    def export_as_csv(self, request, queryset):
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="job_applications.csv"'
+        
+        writer = csv.writer(response)
+        writer.writerow(['Job Title', 'Candidate Name', 'Trainee Name', 'Status', 'Date Applied'])
+        
+        for app in queryset:
+            candidate_name = app.candidate.full_name if app.candidate else 'N/A'
+            trainee_name = app.trainee.full_name if app.trainee else 'N/A'
+            writer.writerow([app.job.title, candidate_name, trainee_name, app.status, app.applied_at.strftime('%Y-%m-%d %H:%M')])
+            
+        return response
+
+    @admin.action(description="Export Selected as Excel")
+    def export_as_excel(self, request, queryset):
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Applications"
+        
+        headers = ['Job Title', 'Candidate Name', 'Trainee Name', 'Status', 'Date Applied']
+        sheet.append(headers)
+        
+        for cell in sheet[1]:
+            cell.font = openpyxl.styles.Font(bold=True)
+            
+        for app in queryset:
+            candidate_name = app.candidate.full_name if app.candidate else 'N/A'
+            trainee_name = app.trainee.full_name if app.trainee else 'N/A'
+            sheet.append([app.job.title, candidate_name, trainee_name, app.status, app.applied_at.strftime('%Y-%m-%d %H:%M')])
+            
+        for col in sheet.columns:
+            max_length = max(len(str(cell.value)) for cell in col if cell.value)
+            sheet.column_dimensions[col[0].column_letter].width = max_length + 2
+
+        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response['Content-Disposition'] = 'attachment; filename="job_applications.xlsx"'
+        workbook.save(response)
+        
+        return response
+
+    @admin.action(description="Export Selected as PDF")
+    def export_as_pdf(self, request, queryset):
+        response = HttpResponse(content_type='application/pdf')
+        response['Content-Disposition'] = 'attachment; filename="job_applications.pdf"'
+        doc = SimpleDocTemplate(response, pagesize=landscape(letter))
+        elements = []
+        
+        data = [['Job Title', 'Candidate Name', 'Trainee Name', 'Status', 'Date Applied']]
+
+        for app in queryset:
+            candidate_name = app.candidate.full_name if app.candidate else 'N/A'
+            trainee_name = app.trainee.full_name if app.trainee else 'N/A'
+            data.append([
+                str(app.job.title)[:30], 
+                candidate_name[:25], 
+                trainee_name[:25], 
+                app.status, 
+                app.applied_at.strftime('%Y-%m-%d')
+            ])
+            
+        table = Table(data)
+        table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#4238ca')), 
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#f8fbff')),
+            ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#d8e4f0')),
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 1), (-1, -1), 10),
+            ('PADDING', (0, 0), (-1, -1), 6),
+        ]))
+        
+        elements.append(table)
+        doc.build(elements)
+        
+        return response
 
 
 @admin.register(Feed)
